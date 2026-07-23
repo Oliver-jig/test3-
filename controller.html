@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Slice &amp; Sort — Phone controller</title>
+<style>
+  :root{ --ink:#1d1d1f; --muted:#6e6e73; --accent:#0071e3; --line:#e3e3e8; --surface:#fff; --bg:#f5f5f7;
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,system-ui,sans-serif; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg); color:var(--ink); font-family:var(--font); -webkit-user-select:none; user-select:none;
+    display:flex; align-items:center; justify-content:center; padding:18px; letter-spacing:-.01em}
+  .card{background:var(--surface); border-radius:24px; box-shadow:0 4px 24px rgba(0,0,0,.06); padding:30px 24px; max-width:420px; width:100%; text-align:center}
+  .eyebrow{color:var(--accent); font-size:13px; font-weight:600}
+  h1{font-size:30px; font-weight:600; letter-spacing:-.02em; margin:6px 0 0}
+  p{color:var(--muted); font-size:16px; line-height:1.5; margin:12px 0 0}
+  input{font-family:inherit; font-size:26px; text-align:center; letter-spacing:6px; width:160px; padding:12px; margin:16px 0 4px;
+    border:1.5px solid var(--line); border-radius:14px; background:#fbfbfd; color:var(--ink)}
+  .btn{font-family:inherit; background:var(--accent); color:#fff; border:none; border-radius:980px; padding:15px 28px; font-size:17px; font-weight:500; width:100%; margin-top:8px}
+  .btn:active{transform:scale(.98)}
+  #pad{width:min(72vw,300px); height:min(72vw,300px); background:#fbfbfd; border:1.5px solid var(--line); border-radius:22px; position:relative; margin:18px auto 6px}
+  #dot{position:absolute; width:44px; height:44px; border-radius:50%; background:var(--accent); transform:translate(-50%,-50%); left:50%; top:50%; transition:left .05s linear, top .05s linear}
+  #status{font-size:15px; color:var(--muted); margin-top:14px; min-height:20px}
+  #status b{color:var(--ink)}
+  .fine{font-size:12px; color:var(--muted); margin-top:14px}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow">Phone controller</div>
+    <h1>You're the blade</h1>
+    <p>Enter the code shown on the laptop, then tilt your phone to slice.</p>
+    <div><input id="code" inputmode="numeric" maxlength="6" placeholder="0000" /></div>
+    <div id="pad"><div id="dot"></div></div>
+    <div id="status">Not connected</div>
+    <button class="btn" id="go">Connect &amp; enable motion</button>
+    <div class="fine">build 7 · controller</div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+  var BROKER="wss://broker.emqx.io:8084/mqtt";
+  var qs=new URLSearchParams(location.search);
+  var codeEl=document.getElementById("code");
+  codeEl.value=(qs.get("room")||"").replace(/[^0-9]/g,"");
+  var statusEl=document.getElementById("status"), dot=document.getElementById("dot");
+  function setStatus(t){ statusEl.innerHTML=t; }
+  function moveDot(g,b){ dot.style.left=Math.max(0,Math.min(100,50+g/60*50))+"%"; dot.style.top=Math.max(0,Math.min(100,(b-15)/55*100))+"%"; }
+
+  var client=null, sending=false, room=null, lastPub=0;
+  function onOrient(e){
+    var g=e.gamma||0, b=e.beta||45; moveDot(g,b);
+    var now=Date.now();
+    if(sending && client && client.connected && now-lastPub>45){
+      lastPub=now; client.publish("slicesort/"+room, JSON.stringify({type:"orient", g:g, b:b}));
+    }
+  }
+  function startMotion(){ window.addEventListener("deviceorientation", onOrient); }
+  function connect(){
+    setStatus("Reaching the game…");
+    if(typeof mqtt==="undefined"){ setStatus("Couldn't load the relay — check your internet and reload."); return; }
+    client=mqtt.connect(BROKER,{clientId:"ctrl_"+room+"_"+Math.random().toString(16).slice(2,8), reconnectPeriod:2500, connectTimeout:9000});
+    client.on("connect", function(){
+      sending=true;
+      client.publish("slicesort/"+room, JSON.stringify({type:"hello"}));
+      setStatus("Connected — <b>tilt to play</b>");
+    });
+    client.on("reconnect", function(){ setStatus("Reconnecting…"); });
+    client.on("error", function(){ setStatus("Relay error — check your internet, then reload."); });
+  }
+  document.getElementById("go").addEventListener("click", function(){
+    room=(codeEl.value||"").trim();
+    if(!/^[0-9]{3,6}$/.test(room)){ setStatus("Enter the number code from the laptop."); codeEl.focus(); return; }
+    setStatus("Enabling motion…");
+    if(typeof DeviceOrientationEvent!=="undefined" && typeof DeviceOrientationEvent.requestPermission==="function"){
+      DeviceOrientationEvent.requestPermission().then(function(p){
+        if(p==="granted"){ startMotion(); connect(); } else setStatus("Motion permission was denied. Reload and allow it.");
+      }).catch(function(){ setStatus("Motion isn't available in this browser."); });
+    } else { startMotion(); connect(); }
+  });
+</script>
+</body>
+</html>
